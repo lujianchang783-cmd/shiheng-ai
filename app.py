@@ -21,14 +21,17 @@ app = FastAPI(title="食衡 AI 营养助手", version="0.1.0")
 
 
 def get_client():
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = os.getenv("ARK_API_KEY", "").strip()
     if not api_key:
         return None
     try:
         from openai import OpenAI
     except ImportError as exc:  # pragma: no cover - setup hint
         raise HTTPException(status_code=500, detail="后端缺少 openai 依赖，请先安装 requirements.txt") from exc
-    return OpenAI(api_key=api_key)
+    return OpenAI(
+        api_key=api_key,
+        base_url=os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3").strip(),
+    )
 
 
 class ChatRequest(BaseModel):
@@ -94,9 +97,9 @@ CHAT_SCHEMA = {
 def health():
     return {
         "ok": True,
-        "ai_configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
-        "vision_model": os.getenv("OPENAI_VISION_MODEL", "gpt-5.5"),
-        "chat_model": os.getenv("OPENAI_CHAT_MODEL", os.getenv("OPENAI_VISION_MODEL", "gpt-5.5")),
+        "ai_configured": bool(os.getenv("ARK_API_KEY", "").strip()),
+        "vision_model": os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
+        "chat_model": os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
     }
 
 
@@ -112,7 +115,7 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
 
     client = get_client()
     if client is None:
-        raise HTTPException(status_code=503, detail="尚未配置 OPENAI_API_KEY。当前可使用手动录入；配置密钥并重启服务后即可启用真实拍照识别。")
+        raise HTTPException(status_code=503, detail="尚未配置 ARK_API_KEY。请在 Render 环境变量中配置火山方舟 API Key。")
 
     encoded = base64.b64encode(raw).decode("utf-8")
     image_url = f"data:{image.content_type};base64,{encoded}"
@@ -128,7 +131,7 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
 
     try:
         response = client.responses.create(
-            model=os.getenv("OPENAI_VISION_MODEL", "gpt-5.5"),
+            model=os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
             input=[{
                 "role": "user",
                 "content": [
@@ -166,7 +169,7 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
 def assistant_chat(req: ChatRequest):
     client = get_client()
     if client is None:
-        raise HTTPException(status_code=503, detail="尚未配置 OPENAI_API_KEY。配置后可启用多模态 AI 助手；当前版本仍可使用本地计算、记录和手动修改。")
+        raise HTTPException(status_code=503, detail="尚未配置 ARK_API_KEY。请在 Render 环境变量中配置火山方舟 API Key。")
 
     system = (
         "你是中文营养记录应用‘食衡 AI’的饮食助手。用清晰、谨慎、友善的中文回答。"
@@ -196,7 +199,7 @@ def assistant_chat(req: ChatRequest):
 
     try:
         response = client.responses.create(
-            model=os.getenv("OPENAI_CHAT_MODEL", os.getenv("OPENAI_VISION_MODEL", "gpt-5.5")),
+            model=os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
             input=messages,
             text={"format": {"type": "json_schema", "name": "nutrition_assistant", "strict": True, "schema": CHAT_SCHEMA}},
         )
