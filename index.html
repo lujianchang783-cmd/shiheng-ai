@@ -246,13 +246,17 @@
   function closeModal(){$('#modalBackdrop').classList.remove('open');$('#modal').innerHTML='';}
   $('#modalBackdrop').addEventListener('click',e=>{if(e.target===$('#modalBackdrop'))closeModal()});
 
+  let selectedMealPhoto=null;
   function openPhotoModal(){
-    openModal('拍照识别食物',`<div class="upload-zone"><div class="camera-icon">📷</div><strong>拍下你这一餐</strong><p>可直接打开手机相机，也可以从相册选择 JPG / PNG / WEBP 图片</p><label class="primary-btn" style="margin-top:14px;display:inline-flex"><input type="file" id="mealPhoto" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden">选择照片 / 打开相机</label><img id="photoPreview" class="upload-preview hidden" alt="餐食预览"></div><div class="field" style="margin-top:14px"><label>补充说明（选填）</label><input id="mealPhotoNote" placeholder="例如：一小碗米饭，鸡肉没有额外加糖"></div><p class="form-note" style="margin-top:12px">图片会发送到你配置的 AI 后端进行分析。模型会估算食物种类和克重，烹饪油、酱料及份量判断可能不准确，请在保存前核对。</p><div id="photoStatus" class="form-note" style="margin-top:9px"></div>`,`<button class="secondary-btn" id="cancelPhoto">取消</button><button class="primary-btn" id="analyzePhotoBtn" disabled>开始识别 →</button>`);
-    $('#cancelPhoto').onclick=closeModal;$('#mealPhoto').onchange=()=>{const f=$('#mealPhoto').files[0];if(!f)return;const img=$('#photoPreview');img.src=URL.createObjectURL(f);img.classList.remove('hidden');$('#analyzePhotoBtn').disabled=false;$('#photoStatus').textContent=`已选择：${f.name}（${(f.size/1024/1024).toFixed(1)} MB）`};
+    selectedMealPhoto=null;
+    openModal('拍照或从相册选择',`<div class="upload-zone"><div class="camera-icon">📷</div><strong>添加这一餐的照片</strong><p>可以直接拍照，也可以选择手机里已有的照片（JPG / PNG / WEBP）</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px"><label class="primary-btn" style="display:inline-flex;cursor:pointer">📷 现在拍照<input type="file" id="mealCameraInput" accept="image/*" capture="environment" class="hidden"></label><label class="secondary-btn" style="display:inline-flex;cursor:pointer">🖼️ 从相册选择<input type="file" id="mealGalleryInput" accept="image/jpeg,image/png,image/webp" class="hidden"></label></div><img id="photoPreview" class="upload-preview hidden" alt="餐食预览"></div><div class="field" style="margin-top:14px"><label>补充说明（选填）</label><input id="mealPhotoNote" placeholder="例如：一小碗米饭，鸡肉没有额外加糖"></div><p class="form-note" style="margin-top:12px">图片会发送到你配置的 AI 后端进行分析。模型会估算食物种类和克重，烹饪油、酱料及份量判断可能不准确，请在保存前核对。</p><div id="photoStatus" class="form-note" style="margin-top:9px"></div>`,`<button class="secondary-btn" id="cancelPhoto">取消</button><button class="primary-btn" id="analyzePhotoBtn" disabled>开始识别 →</button>`);
+    $('#cancelPhoto').onclick=closeModal;
+    const handlePhoto=(e)=>{const f=e.target.files[0];if(!f)return;selectedMealPhoto=f;const img=$('#photoPreview');img.src=URL.createObjectURL(f);img.classList.remove('hidden');$('#analyzePhotoBtn').disabled=false;$('#photoStatus').textContent=`已选择：${f.name}（${(f.size/1024/1024).toFixed(1)} MB）`};
+    $('#mealCameraInput').onchange=handlePhoto;$('#mealGalleryInput').onchange=handlePhoto;
     $('#analyzePhotoBtn').onclick=analyzePhoto;
   }
   async function analyzePhoto(){
-    const file=$('#mealPhoto').files[0];if(!file)return;const btn=$('#analyzePhotoBtn');btn.disabled=true;btn.textContent='识别中…';$('#photoStatus').textContent='正在分析照片，请稍候…';
+    const file=selectedMealPhoto;if(!file)return;const btn=$('#analyzePhotoBtn');btn.disabled=true;btn.textContent='识别中…';$('#photoStatus').textContent='正在分析照片，请稍候…';
     const fd=new FormData();fd.append('image',file);fd.append('meal_note',$('#mealPhotoNote').value||'');
     try{const res=await fetch('/api/analyze',{method:'POST',body:fd});const data=await res.json();if(!res.ok)throw new Error(data.detail||'识别失败');if(!data.items?.length)throw new Error('没有识别出明确食物，请补充说明或手动录入');draftItems=data.items.map(x=>({...x}));renderAnalysisModal(data.overall_note||'识别完成，请复核食物与份量。');}
     catch(err){$('#photoStatus').textContent=err.message;btn.disabled=false;btn.textContent='重新尝试';}
