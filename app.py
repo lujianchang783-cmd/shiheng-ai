@@ -45,7 +45,26 @@ async def protect_api(request: Request, call_next):
     return await call_next(request)
 
 
-def get_client():
+def get_client():def compress_chat_image(data_url):
+    """压缩聊天图片，减少发送给 AI 的数据量"""
+    header, encoded = data_url.split(",", 1)
+    image_bytes = base64.b64decode(encoded)
+
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        img = img.convert("RGB")
+        img.thumbnail((1024, 1024))
+
+        output = io.BytesIO()
+        img.save(
+            output,
+            format="JPEG",
+            quality=78,
+            optimize=True
+        )
+
+    compressed = base64.b64encode(output.getvalue()).decode("utf-8")
+    return f"data:image/jpeg;base64,{compressed}"
     api_key = os.getenv("ARK_API_KEY", "").strip()
     if not api_key:
         return None
@@ -174,7 +193,12 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
                 "role": "user",
                 "content": [
                     {"type": "input_text", "text": prompt},
-                    {"type": "input_image", "image_url": image_url, "detail": "high"},
+                    chat_image_data_url = compress_chat_image(req.image_data_url)
+
+user_content = [
+    {"type": "input_text", "text": user_content + "\n请结合附图分析餐食；若需要记入饮食日志，请提出待确认操作。"},
+    {"type": "input_image", "image_url": chat_image_data_url, "detail": "low"},
+]
                 ],
             }],
             text={"format": {"type": "json_schema", "name": "meal_analysis", "strict": True, "schema": FOOD_SCHEMA}},
