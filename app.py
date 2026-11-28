@@ -233,7 +233,7 @@ def assistant_chat(req: ChatRequest):
             raise HTTPException(status_code=415, detail="助手图片仅支持 JPG、PNG 或 WEBP")
         user_content = [
             {"type": "input_text", "text": user_content + "\n请结合附图分析餐食；若需要记入饮食日志，请提出待确认操作。"},
-            {"type": "input_image", "image_url": req.image_data_url, "detail": "auto"},
+            {"type": "input_image", "image_url": req.image_data_url, "detail": "low"},
         ]
     messages.append({"role": "user", "content": user_content})
 
