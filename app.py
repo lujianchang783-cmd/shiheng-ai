@@ -251,12 +251,22 @@ def assistant_chat(req: ChatRequest):
             messages.append({"role": role, "content": content[:2000]})
     context_text = "当前应用数据(JSON)：" + __import__("json").dumps(req.context, ensure_ascii=False)[:12000]
     user_content: Any = context_text + "\n\n用户问题：" + req.message
-    if req.image_data_url:
+        if req.image_data_url:
         if not req.image_data_url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")):
             raise HTTPException(status_code=415, detail="助手图片仅支持 JPG、PNG 或 WEBP")
+
+        chat_image_data_url = compress_chat_image(req.image_data_url)
+
+        logger.info(
+            "chat image size: %d -> %d chars",
+            len(req.image_data_url),
+            len(chat_image_data_url)
+        )
+
         user_content = [
             {"type": "input_text", "text": user_content + "\n请结合附图分析餐食；若需要记入饮食日志，请提出待确认操作。"},
-            {"type": "input_image", "image_url": req.image_data_url, "detail": "low"},
+            {"type": "input_image", "image_url": chat_image_data_url, "detail": "low"},
+        ]
         ]
     messages.append({"role": "user", "content": user_content})
 
