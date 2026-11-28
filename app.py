@@ -1,13 +1,17 @@
 """食衡 AI - lightweight FastAPI backend for meal-photo analysis and assistant."""
 from __future__ import annotations
 
+import asyncio
 import base64
+import logging
 import os
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
@@ -17,7 +21,28 @@ load_dotenv(BASE_DIR / ".env")
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
-app = FastAPI(title="食衡 AI 营养助手", version="0.1.0")
+app = FastAPI(title="食衡 AI 营养助手", version="0.2.0")
+logger = logging.getLogger("shiheng")
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_LIMITS = {"/api/chat": (12, 60), "/api/analyze": (5, 60)}
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    limit = _RATE_LIMITS.get(request.url.path)
+    if limit:
+        # Render forwards the client address through X-Forwarded-For.
+        # Use the first address only as a best-effort per-IP throttle; this is
+        # process-local and should be replaced by shared storage for multi-instance deployments.
+        forwarded = request.headers.get("x-forwarded-for", "")
+        ip = forwarded.split(",", 1)[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+        now = time.monotonic(); bucket = _RATE_BUCKETS[ip]
+        window = limit[1]
+        while bucket and now - bucket[0] > window:
+            bucket.popleft()
+        if len(bucket) >= limit[0]:
+            return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试。"}, headers={"Retry-After": str(window)})
+        bucket.append(now)
+    return await call_next(request)
 
 
 def get_client():
@@ -31,6 +56,8 @@ def get_client():
     return OpenAI(
         api_key=api_key,
         base_url=os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3").strip(),
+        timeout=55.0,
+        max_retries=0,
     )
 
 
@@ -107,11 +134,17 @@ def health():
 async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(default="")):
     if image.content_type not in ALLOWED_TYPES:
         raise HTTPException(status_code=415, detail="仅支持 JPG、PNG 或 WEBP 图片")
-    raw = await image.read()
+    raw = await image.read(MAX_IMAGE_BYTES + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="图片内容为空")
     if len(raw) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="图片不能超过 12 MB")
+    # Verify actual file signatures rather than trusting the browser MIME header.
+    valid = ((image.content_type == "image/jpeg" and raw.startswith(b"\xff\xd8\xff")) or
+             (image.content_type == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n")) or
+             (image.content_type == "image/webp" and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"))
+    if not valid:
+        raise HTTPException(status_code=415, detail="图片内容与文件格式不匹配，请转换为 JPG、PNG 或 WEBP")
 
     client = get_client()
     if client is None:
@@ -130,7 +163,9 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
         prompt += f"\n用户补充说明：{meal_note.strip()[:500]}"
 
     try:
-        response = client.responses.create(
+        started = time.monotonic()
+        response = await asyncio.to_thread(
+            client.responses.create,
             model=os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
             input=[{
                 "role": "user",
@@ -141,12 +176,14 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
             }],
             text={"format": {"type": "json_schema", "name": "meal_analysis", "strict": True, "schema": FOOD_SCHEMA}},
         )
+        logger.info("meal analysis model_call_ms=%d image_bytes=%d", int((time.monotonic()-started)*1000), len(raw))
         import json
         result = json.loads(response.output_text)
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"识别服务暂时不可用：{str(exc)[:240]}") from exc
+        logger.exception("meal analysis failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="识别服务暂时不可用，请稍后重试；服务器已记录错误类型。") from exc
 
     cleaned = []
     for item in result.get("items", []):
@@ -198,15 +235,18 @@ def assistant_chat(req: ChatRequest):
     messages.append({"role": "user", "content": user_content})
 
     try:
+        started = time.monotonic()
         response = client.responses.create(
             model=os.getenv("ARK_MODEL", "doubao-seed-2-1-lite"),
             input=messages,
             text={"format": {"type": "json_schema", "name": "nutrition_assistant", "strict": True, "schema": CHAT_SCHEMA}},
         )
+        logger.info("chat model_call_ms=%d", int((time.monotonic()-started)*1000))
         import json
         payload = json.loads(response.output_text)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"AI 助手暂时不可用：{str(exc)[:240]}") from exc
+        logger.exception("chat failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="AI 助手暂时不可用，请稍后重试；服务器已记录错误类型。") from exc
     return payload
 
 
