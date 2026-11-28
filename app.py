@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
-MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_IMAGE_BYTES = 9 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 app = FastAPI(title="食衡 AI 营养助手", version="0.2.0")
@@ -54,10 +54,13 @@ def get_client():
     except ImportError as exc:  # pragma: no cover - setup hint
         raise HTTPException(status_code=500, detail="后端缺少 openai 依赖，请先安装 requirements.txt") from exc
     return OpenAI(
-        api_key=api_key,
-        base_url=os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3").strip(),
-        timeout=55.0,
-        max_retries=0,
+    api_key=api_key,
+    base_url=os.getenv(
+        "ARK_BASE_URL",
+        "https://ark.cn-beijing.volces.com/api/v3"
+    ).strip(),
+    timeout=90.0,
+    max_retries=1,
     )
 
 
@@ -230,7 +233,7 @@ def assistant_chat(req: ChatRequest):
             raise HTTPException(status_code=415, detail="助手图片仅支持 JPG、PNG 或 WEBP")
         user_content = [
             {"type": "input_text", "text": user_content + "\n请结合附图分析餐食；若需要记入饮食日志，请提出待确认操作。"},
-            {"type": "input_image", "image_url": req.image_data_url, "detail": "high"},
+            {"type": "input_image", "image_url": image_url, "detail": "auto"},
         ]
     messages.append({"role": "user", "content": user_content})
 
