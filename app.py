@@ -196,7 +196,6 @@ async def analyze_food(image: UploadFile = File(...), meal_note: str = Form(defa
                     chat_image_data_url = compress_chat_image(req.image_data_url)
 
 user_content = [
-    {"type": "input_text", "text": user_content + "\n请结合附图分析餐食；若需要记入饮食日志，请提出待确认操作。"},
     {"type": "input_image", "image_url": chat_image_data_url, "detail": "low"},
 ]
                 ],
